@@ -1,0 +1,174 @@
+name: Build game
+# The Cloudflare Worker starts this workflow for every export. The name below
+# is how the Worker finds the run again.
+run-name: build ${{ inputs.job_id }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      job_id:
+        description: "Job id (set by the Worker)"
+        required: true
+        type: string
+      release_id:
+        description: "Draft release that holds this job's files"
+        required: true
+        type: string
+      input_asset_id:
+        description: "Asset id of the uploaded game zip"
+        required: true
+        type: string
+      target:
+        description: "android or linux"
+        required: true
+        type: choice
+        options: [android, linux]
+      title:
+        description: "Game title"
+        required: true
+        type: string
+
+permissions:
+  contents: write # upload / delete files on the job's draft release
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  REPO: ${{ github.repository }}
+  GH_TOKEN: ${{ github.token }}
+  JOB_ID: ${{ inputs.job_id }}
+  RELEASE_ID: ${{ inputs.release_id }}
+  INPUT_ASSET_ID: ${{ inputs.input_asset_id }}
+  TARGET: ${{ inputs.target }}
+  # Passed ONLY through the environment, never pasted into a script.
+  TITLE: ${{ inputs.title }}
+
+jobs:
+  # ------------------------------------------------------------------ Android
+  android:
+    if: ${{ inputs.target == 'android' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download and check the game
+        run: |
+          bash scripts/report.sh building "Downloading your game…" 8
+          bash scripts/fetch-input.sh
+
+      - name: Remove the uploaded zip from GitHub
+        run: bash scripts/delete-input.sh
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Prepare the Android project
+        run: |
+          bash scripts/report.sh building "Preparing the Android project…" 20
+          python3 scripts/prepare_android.py
+
+      - name: Install Android SDK parts
+        run: |
+          bash scripts/report.sh building "Setting up the Android SDK…" 28
+          SDKM="${ANDROID_HOME:-/usr/local/lib/android/sdk}/cmdline-tools/latest/bin/sdkmanager"
+          if [ -x "$SDKM" ]; then
+            yes | "$SDKM" --licenses >/dev/null 2>&1 || true
+            "$SDKM" "platforms;android-34" "build-tools;34.0.0" >/dev/null
+          else
+            echo "sdkmanager not found; relying on the preinstalled SDK"
+          fi
+
+      - name: Build the APK
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+            export KEYSTORE_PATH="$RUNNER_TEMP/release.keystore"
+            TASK=assembleRelease
+            bash scripts/report.sh building "Building your APK (release-signed)…" 40
+          else
+            TASK=assembleDebug
+            bash scripts/report.sh building "Building your APK…" 40
+          fi
+          gradle -p wrappers/android --no-daemon --console=plain "$TASK" 2>&1 | tee "$RUNNER_TEMP/build.log"
+          APK=$(find wrappers/android/app/build/outputs/apk -name '*.apk' | head -n 1)
+          [ -n "$APK" ] || { echo "The build produced no APK." > "$RUNNER_TEMP/error.txt"; exit 1; }
+          cp "$APK" "$RUNNER_TEMP/output.apk"
+          rm -f "$RUNNER_TEMP/release.keystore"
+
+      - name: Send the APK back
+        run: |
+          bash scripts/report.sh building "Sending your APK…" 92
+          bash scripts/upload-output.sh "$RUNNER_TEMP/output.apk" output.apk application/vnd.android.package-archive
+          bash scripts/report.sh completed "Done." 100
+
+      - name: Report failure
+        if: ${{ failure() }}
+        run: bash scripts/report-failure.sh
+
+      - name: Make sure the uploaded zip is gone
+        if: ${{ always() }}
+        run: bash scripts/delete-input.sh
+
+  # -------------------------------------------------------------------- Linux
+  linux:
+    if: ${{ inputs.target == 'linux' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download and check the game
+        run: |
+          bash scripts/report.sh building "Downloading your game…" 8
+          bash scripts/fetch-input.sh
+
+      - name: Remove the uploaded zip from GitHub
+        run: bash scripts/delete-input.sh
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Prepare the Linux app
+        run: |
+          bash scripts/report.sh building "Preparing the Linux app…" 20
+          python3 scripts/prepare_linux.py
+
+      - name: Build the AppImage
+        working-directory: wrappers/linux
+        run: |
+          bash "$GITHUB_WORKSPACE/scripts/report.sh" building "Installing the packager…" 30
+          npm install --no-audit --no-fund 2>&1 | tee "$RUNNER_TEMP/build.log"
+          bash "$GITHUB_WORKSPACE/scripts/report.sh" building "Packaging the AppImage…" 55
+          env -u GH_TOKEN npx electron-builder --linux AppImage --publish never 2>&1 | tee -a "$RUNNER_TEMP/build.log"
+          OUT=$(find dist -maxdepth 1 -name '*.AppImage' | head -n 1)
+          [ -n "$OUT" ] || { echo "The build produced no AppImage." > "$RUNNER_TEMP/error.txt"; exit 1; }
+          cp "$OUT" "$RUNNER_TEMP/output.AppImage"
+
+      - name: Send the AppImage back
+        run: |
+          bash scripts/report.sh building "Sending your AppImage…" 92
+          bash scripts/upload-output.sh "$RUNNER_TEMP/output.AppImage" output.AppImage application/octet-stream
+          bash scripts/report.sh completed "Done." 100
+
+      - name: Report failure
+        if: ${{ failure() }}
+        run: bash scripts/report-failure.sh
+
+      - name: Make sure the uploaded zip is gone
+        if: ${{ always() }}
+        run: bash scripts/delete-input.sh
