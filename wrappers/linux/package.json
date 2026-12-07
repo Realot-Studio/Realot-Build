@@ -1,0 +1,29 @@
+{
+  "name": "realot-game",
+  "version": "1.0.0",
+  "description": "Game",
+  "main": "main.js",
+  "private": true,
+  "author": { "name": "Game Developer", "email": "noreply@example.com" },
+  "homepage": "https://example.com",
+  "devDependencies": {
+    "electron": "^33.2.1",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.realot.game.default",
+    "productName": "Game",
+    "executableName": "game",
+    "artifactName": "game.${ext}",
+    "asar": true,
+    "directories": { "output": "dist" },
+    "files": ["main.js", "package.json"],
+    "extraResources": [{ "from": "game", "to": "game" }],
+    "linux": {
+      "target": ["AppImage"],
+      "category": "Game",
+      "icon": "build/icon.png",
+      "synopsis": "Game"
+    }
+  }
+}

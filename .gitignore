@@ -1,0 +1,5 @@
+_game/
+node_modules/
+dist/
+wrappers/linux/game/
+wrappers/linux/build/

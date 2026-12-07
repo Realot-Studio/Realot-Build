@@ -1,0 +1,60 @@
+plugins {
+    id 'com.android.application'
+}
+
+// Values written to gradle.properties by scripts/prepare_android.py
+def appIdValue       = (project.findProperty('appId') ?: 'com.realot.game.gdefault').toString()
+def versionCodeValue = (project.findProperty('appVersionCode') ?: '1').toString().toInteger()
+def versionNameValue = (project.findProperty('appVersionName') ?: '1.0').toString()
+def orientationValue = (project.findProperty('appOrientation') ?: 'unspecified').toString()
+
+android {
+    namespace 'com.realot.wrapper'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId appIdValue
+        minSdk 24
+        targetSdk 34
+        versionCode versionCodeValue
+        versionName versionNameValue
+        manifestPlaceholders = [orientation: orientationValue]
+    }
+
+    // Release signing is used only when the workflow provides a keystore
+    // (repo secrets). Without one the workflow builds a debug-signed APK.
+    signingConfigs {
+        release {
+            if (System.getenv('KEYSTORE_PATH')) {
+                storeFile file(System.getenv('KEYSTORE_PATH'))
+                storePassword System.getenv('KEYSTORE_PASSWORD')
+                keyAlias System.getenv('KEY_ALIAS')
+                keyPassword System.getenv('KEY_PASSWORD')
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            if (System.getenv('KEYSTORE_PATH')) {
+                signingConfig signingConfigs.release
+            }
+        }
+    }
+
+    // Keep media + wasm uncompressed inside the APK (faster loading, ranges work).
+    androidResources {
+        noCompress 'wasm', 'mp3', 'ogg', 'wav', 'm4a', 'mp4', 'webm'
+    }
+
+    lint {
+        abortOnError false
+        checkReleaseBuilds false
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
