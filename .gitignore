@@ -3,3 +3,10 @@ node_modules/
 dist/
 wrappers/linux/game/
 wrappers/linux/build/
+node_modules/
+wrappers/windows/game/
+wrappers/windows/icon.png
+wrappers/windows/src-tauri/target/
+wrappers/windows/src-tauri/icons/
+wrappers/windows/src-tauri/gen/
+wrappers/windows/src-tauri/tauri.conf.json

@@ -221,30 +221,48 @@ jobs:
         with:
           node-version: "20"
 
+      - uses: dtolnay/rust-toolchain@stable
+
+      # keeps compiled libraries so later builds are much faster
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: wrappers/windows/src-tauri
+
       - name: Prepare the Windows app
         run: |
           bash scripts/report.sh building "Preparing the Windows app…" 20
-          rm -f _game/realot-target.txt
           python scripts/prepare_windows.py
 
       - name: Build the installer
-        working-directory: wrappers/linux
-        env:
-          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        working-directory: wrappers/windows
         run: |
           bash "$GITHUB_WORKSPACE/scripts/report.sh" building "Installing the packager…" 30
           npm install --no-audit --no-fund 2>&1 | tee "$RUNNER_TEMP/build.log"
-          bash "$GITHUB_WORKSPACE/scripts/report.sh" building "Packaging the .exe…" 55
-          env -u GH_TOKEN npx electron-builder --win --x64 --publish never 2>&1 | tee -a "$RUNNER_TEMP/build.log"
-          [ -f dist/setup.exe ] || { echo "The build produced no .exe." > "$RUNNER_TEMP/error.txt"; exit 1; }
+          npx tauri icon icon.png 2>&1 | tee -a "$RUNNER_TEMP/build.log"
+          bash "$GITHUB_WORKSPACE/scripts/report.sh" building "Compiling your .exe (the first time takes longest)…" 45
+          env -u GH_TOKEN npx tauri build 2>&1 | tee -a "$RUNNER_TEMP/build.log"
+          OUT=$(find src-tauri/target/release/bundle/nsis -maxdepth 1 -name '*-setup.exe' | head -n 1)
+          [ -n "$OUT" ] || { echo "The build produced no .exe." > "$RUNNER_TEMP/error.txt"; exit 1; }
+          cp "$OUT" "$RUNNER_TEMP/setup.exe"
+          echo "Installer size: $(du -h "$RUNNER_TEMP/setup.exe" | cut -f1)"
 
       - name: Announce the start-up test
         run: bash scripts/report.sh building "Testing that your game starts…" 82
 
+      - name: Make sure WebView2 is on the build machine
+        shell: pwsh
+        run: |
+          $key = "HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
+          if (-not (Test-Path $key)) {
+            $setup = Join-Path $env:RUNNER_TEMP "webview2.exe"
+            Invoke-WebRequest "https://go.microsoft.com/fwlink/p/?LinkId=2124703" -OutFile $setup
+            Start-Process $setup -ArgumentList "/silent","/install" -Wait
+          }
+
       - name: Check that the packaged game starts
         shell: pwsh
         run: |
-          $exe = Get-ChildItem wrappers/linux/dist/win-unpacked/*.exe | Select-Object -First 1
+          $exe = Get-ChildItem wrappers/windows/src-tauri/target/release/*.exe | Select-Object -First 1
           $env:SMOKE_LOG = Join-Path $env:RUNNER_TEMP "smoke.log"
           $p = Start-Process -FilePath $exe.FullName -ArgumentList "--smoke-test" -PassThru
           $done = $p.WaitForExit(150000)
@@ -263,7 +281,7 @@ jobs:
           # APK's asset name; the editor saves it as .exe.
           name=output.exe
           [ "$TARGET" = "android" ] && name=output.apk
-          bash scripts/upload-output.sh wrappers/linux/dist/setup.exe "$name" application/octet-stream
+          bash scripts/upload-output.sh "$RUNNER_TEMP/setup.exe" "$name" application/octet-stream
           bash scripts/report.sh completed "Done." 100
 
       - name: Report failure

@@ -4,7 +4,7 @@ This repo turns an exported Realot game (HTML5 ZIP) into:
 
 - an **Android APK** (a full-screen WebView app, no Android Studio needed),
 - a **Linux AppImage** (Electron, runs on most Linux desktops), or
-- a **Windows `.exe`** installer (the same Electron app; one click, no admin).
+- a **Windows `.exe`** installer (a small Tauri app using Windows' WebView2; no admin).
 
 You never run anything here by hand. The Cloudflare Worker uploads the game as a
 *draft release*, starts the **Build game** workflow, the workflow builds the file
@@ -43,13 +43,17 @@ Anything left behind is swept by the Worker every 15 minutes.
 No new secrets or Worker changes. The editor adds `realot-target.txt` (containing
 `windows`) to the game zip and sends it as an `android` job; the `route` job sees
 the marker and builds on a Windows runner instead. The installer is delivered
-under the Worker's APK asset name and the editor saves it as `.exe`. A Worker
-that sends `target=windows` itself also works (the asset is then `output.exe`).
+under the Worker's APK asset name and the editor saves it as `.exe`.
 
-The build starts the packaged game once and fails if it does not boot or a file
-is missing. The `.exe` is not code-signed, so Windows SmartScreen warns players
-the first time (More info -> Run anyway). Windows runner minutes use up a
-private repo's free allowance faster than Linux ones.
+The app is in `wrappers/windows` (Tauri 2). The game is compiled into the exe and
+uses the WebView2 runtime that Windows 10/11 already include, so installers are
+small. The first build compiles Rust libraries and is the slowest; later ones use
+the cache. The build starts the game once and fails if it does not boot or a file
+is missing.
+
+The `.exe` is not code-signed, so Windows SmartScreen warns players the first
+time (More info -> Run anyway). Windows runner minutes use up a private repo's
+free allowance faster than Linux ones.
 
 ## Notes
 
