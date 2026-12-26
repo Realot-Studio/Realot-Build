@@ -212,7 +212,7 @@ jobs:
       - name: Download and check the game
         run: |
           bash scripts/report.sh building "Downloading your game…" 8
-          bash scripts/fetch-input.sh
+          python scripts/fetch_input.py
 
       - name: Remove the uploaded zip from GitHub
         run: bash scripts/delete-input.sh
@@ -238,10 +238,12 @@ jobs:
           env -u GH_TOKEN npx electron-builder --win --x64 --publish never 2>&1 | tee -a "$RUNNER_TEMP/build.log"
           [ -f dist/setup.exe ] || { echo "The build produced no .exe." > "$RUNNER_TEMP/error.txt"; exit 1; }
 
+      - name: Announce the start-up test
+        run: bash scripts/report.sh building "Testing that your game starts…" 82
+
       - name: Check that the packaged game starts
         shell: pwsh
         run: |
-          bash scripts/report.sh building "Testing that your game starts…" 82
           $exe = Get-ChildItem wrappers/linux/dist/win-unpacked/*.exe | Select-Object -First 1
           $env:SMOKE_LOG = Join-Path $env:RUNNER_TEMP "smoke.log"
           $p = Start-Process -FilePath $exe.FullName -ArgumentList "--smoke-test" -PassThru
