@@ -32,5 +32,8 @@ build["nsis"] = {
     "runAfterFinish": True,
     "deleteAppDataOnUninstall": False,
     "artifactName": "setup.exe",
+    # electron-builder's installer script can raise harmless NSIS warnings on the
+    # runner; by default those abort the whole build.
+    "warningsAsErrors": False,
 }
 pkg_path.write_text(json.dumps(pkg, indent=2), encoding="utf-8")
