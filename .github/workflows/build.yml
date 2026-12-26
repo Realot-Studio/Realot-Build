@@ -19,10 +19,10 @@ on:
         required: true
         type: string
       target:
-        description: "android or linux"
+        description: "android, linux or windows"
         required: true
         type: choice
-        options: [android, linux]
+        options: [android, linux, windows]
       title:
         description: "Game title"
         required: true
@@ -46,9 +46,30 @@ env:
   TITLE: ${{ inputs.title }}
 
 jobs:
+  # Which platform is this? (Windows jobs may arrive marked as "android".)
+  route:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      platform: ${{ steps.detect.outputs.platform }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - id: detect
+        run: |
+          platform=$(bash scripts/detect-target.sh)
+          echo "platform=$platform" >> "$GITHUB_OUTPUT"
+
+      - name: Report failure
+        if: ${{ failure() }}
+        run: |
+          bash scripts/report-failure.sh
+          bash scripts/delete-input.sh
+
   # ------------------------------------------------------------------ Android
   android:
-    if: ${{ inputs.target == 'android' }}
+    needs: route
+    if: ${{ needs.route.outputs.platform == 'android' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -125,7 +146,8 @@ jobs:
 
   # -------------------------------------------------------------------- Linux
   linux:
-    if: ${{ inputs.target == 'linux' }}
+    needs: route
+    if: ${{ needs.route.outputs.platform == 'linux' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -163,6 +185,83 @@ jobs:
         run: |
           bash scripts/report.sh building "Sending your AppImage…" 92
           bash scripts/upload-output.sh "$RUNNER_TEMP/output.AppImage" output.AppImage application/octet-stream
+          bash scripts/report.sh completed "Done." 100
+
+      - name: Report failure
+        if: ${{ failure() }}
+        run: bash scripts/report-failure.sh
+
+      - name: Make sure the uploaded zip is gone
+        if: ${{ always() }}
+        run: bash scripts/delete-input.sh
+
+  # ------------------------------------------------------------------ Windows
+  windows:
+    needs: route
+    if: ${{ needs.route.outputs.platform == 'windows' }}
+    runs-on: windows-latest
+    timeout-minutes: 25
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - name: Keep Unix line endings
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@v4
+
+      - name: Download and check the game
+        run: |
+          bash scripts/report.sh building "Downloading your game…" 8
+          bash scripts/fetch-input.sh
+
+      - name: Remove the uploaded zip from GitHub
+        run: bash scripts/delete-input.sh
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Prepare the Windows app
+        run: |
+          bash scripts/report.sh building "Preparing the Windows app…" 20
+          rm -f _game/realot-target.txt
+          python scripts/prepare_windows.py
+
+      - name: Build the installer
+        working-directory: wrappers/linux
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: |
+          bash "$GITHUB_WORKSPACE/scripts/report.sh" building "Installing the packager…" 30
+          npm install --no-audit --no-fund 2>&1 | tee "$RUNNER_TEMP/build.log"
+          bash "$GITHUB_WORKSPACE/scripts/report.sh" building "Packaging the .exe…" 55
+          env -u GH_TOKEN npx electron-builder --win --x64 --publish never 2>&1 | tee -a "$RUNNER_TEMP/build.log"
+          [ -f dist/setup.exe ] || { echo "The build produced no .exe." > "$RUNNER_TEMP/error.txt"; exit 1; }
+
+      - name: Check that the packaged game starts
+        shell: pwsh
+        run: |
+          bash scripts/report.sh building "Testing that your game starts…" 82
+          $exe = Get-ChildItem wrappers/linux/dist/win-unpacked/*.exe | Select-Object -First 1
+          $env:SMOKE_LOG = Join-Path $env:RUNNER_TEMP "smoke.log"
+          $p = Start-Process -FilePath $exe.FullName -ArgumentList "--smoke-test" -PassThru
+          $done = $p.WaitForExit(150000)
+          if (-not $done) { $p.Kill() }
+          $log = if (Test-Path $env:SMOKE_LOG) { Get-Content $env:SMOKE_LOG -Raw } else { "no report" }
+          Write-Host $log
+          if (-not $done -or $p.ExitCode -ne 0) {
+            Set-Content -Path (Join-Path $env:RUNNER_TEMP "error.txt") -Value "The game failed its start-up test: $log"
+            exit 1
+          }
+
+      - name: Send the .exe back
+        run: |
+          bash scripts/report.sh building "Sending your .exe…" 92
+          # A job that arrived as "android" is collected by the Worker under the
+          # APK's asset name; the editor saves it as .exe.
+          name=output.exe
+          [ "$TARGET" = "android" ] && name=output.apk
+          bash scripts/upload-output.sh wrappers/linux/dist/setup.exe "$name" application/octet-stream
           bash scripts/report.sh completed "Done." 100
 
       - name: Report failure

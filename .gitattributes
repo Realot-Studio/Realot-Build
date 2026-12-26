@@ -1,0 +1,2 @@
+# The Windows runner must not turn shell scripts into CRLF files.
+*.sh text eol=lf

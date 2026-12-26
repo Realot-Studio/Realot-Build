@@ -10,7 +10,7 @@ curl -fsSL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/octet-st
 
 unzip -tq "$ZIP" >/dev/null 2>&1 || fail "The uploaded file is not a valid ZIP."
 
-LIST=$(unzip -Z1 "$ZIP")
+LIST=$(unzip -Z1 "$ZIP" | tr -d '\r')
 echo "$LIST" | grep -Eq '(^/|(^|/)\.\.(/|$))' && fail "The ZIP contains unsafe file paths."
 echo "$LIST" | grep -qx 'index.html' || fail "The ZIP has no index.html at its root. Export the game as HTML5/PWA and upload that ZIP."
 

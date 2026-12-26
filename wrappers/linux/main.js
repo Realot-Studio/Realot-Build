@@ -1,4 +1,4 @@
-// Electron shell for an exported Realot game. The game is served from a
+// Electron shell for an exported Realot game (Linux AppImage and Windows .exe). The game is served from a
 // private game:// origin so ES modules, fetch(), WebAssembly, IndexedDB and
 // audio behave exactly as on a web server (file:// would break module loading).
 const { app, BrowserWindow, Menu, protocol, net, shell } = require("electron");
@@ -10,12 +10,21 @@ const { pathToFileURL } = require("url");
 // blocks the user-namespace fallback, so the Chromium sandbox is switched off.
 // That is acceptable here: the app only ever loads the game's own bundled files
 // and never navigates to remote pages (see the handlers below).
-app.commandLine.appendSwitch("no-sandbox");
+if (process.platform === "linux") app.commandLine.appendSwitch("no-sandbox");
 app.commandLine.appendSwitch("autoplay-policy", "no-user-gesture-required");
 app.commandLine.appendSwitch("ignore-gpu-blocklist");
 
+// Used by the build: start hidden, check the game boots, exit 0 or 1.
+const smokeTest = process.argv.includes("--smoke-test");
+const missing = [];
+if (smokeTest) {
+  // build machines have no graphics card
+  app.commandLine.appendSwitch("use-angle", "swiftshader");
+  app.commandLine.appendSwitch("enable-unsafe-swiftshader");
+}
+
 protocol.registerSchemesAsPrivileged([
-  { scheme: "game", privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true } },
+  { scheme: "game", privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true, codeCache: true } },
 ]);
 
 const GAME_ROOT = app.isPackaged ? path.join(process.resourcesPath, "game") : path.join(__dirname, "game");
@@ -38,6 +47,7 @@ function registerGameProtocol() {
         return new Response("Forbidden", { status: 403 });
       }
       if (!fs.existsSync(full) || fs.statSync(full).isDirectory()) {
+        if (rel !== "/favicon.ico") missing.push(rel);
         return new Response("Not found", { status: 404 });
       }
       const init = {};
@@ -69,7 +79,7 @@ function createWindow() {
   });
   Menu.setApplicationMenu(null);
 
-  win.once("ready-to-show", () => win.show());
+  if (!smokeTest) win.once("ready-to-show", () => win.show());
 
   // F11 = fullscreen toggle, Esc leaves fullscreen.
   win.webContents.on("before-input-event", (event, input) => {
@@ -95,6 +105,34 @@ function createWindow() {
   });
 
   win.loadURL("game://app/index.html");
+  if (smokeTest) runSmokeTest(win).catch((err) => finish(1, String(err)));
+}
+
+async function runSmokeTest(win) {
+  const deadline = Date.now() + 90000;
+  while (Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, 500));
+    const state = await win.webContents
+      .executeJavaScript("({ ok: !!window.__realotGame, error: window.__realotBootError || null })")
+      .catch(() => null);
+    if (!state) continue;
+    if (state.error) {
+      // no WebGL on the build machine says nothing about the player's PC
+      if (/webgl/i.test(state.error) && !missing.length) return finish(0, "SKIPPED (no WebGL here): " + state.error);
+      return finish(1, "Boot failed: " + state.error);
+    }
+    if (state.ok) {
+      await new Promise((r) => setTimeout(r, 3000)); // let background loading run
+      return missing.length ? finish(1, "Missing files: " + missing.join(", ")) : finish(0, "Game booted.");
+    }
+  }
+  finish(1, "The game did not start in 90 s. Missing files: " + (missing.join(", ") || "none"));
+}
+
+function finish(code, message) {
+  if (process.env.SMOKE_LOG) fs.writeFileSync(process.env.SMOKE_LOG, message);
+  console.log(message);
+  app.exit(code);
 }
 
 app.whenReady().then(() => {
